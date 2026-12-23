@@ -27,7 +27,7 @@
   --dim:#A9B3D9;
   --label:#FF99DD;      /* small labels: soft pink reads well on black */
   --num:#FF99DD;        /* small numbers */
-  --num-big:#0054FF;    /* big numbers */
+  --num-big:#005DFF;    /* big numbers */
   --hot:#FF40C6;        /* pink accents and borders */
   --hot-text:#FF40C6;
   --btn-fg:#FFFFFF;
@@ -331,6 +331,25 @@ input[type="date"],input[type="text"],select{
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+
+/* her ask Dec 23: #005DFF blue with a white outline in dark mode, so it reads on black */
+html:not([data-theme="light"]) #tab-life .hero .big,
+html:not([data-theme="light"]) #tab-life .tile .n,
+html:not([data-theme="light"]) #tab-life .zodiac .name,
+html:not([data-theme="light"]) #tab-end .head h2,
+html:not([data-theme="light"]) #tab-her .duration,
+html:not([data-theme="light"]) #tab-horror .wordmark .scope,
+html:not([data-theme="light"]) #tab-horror .panel.is-good h3{
+  color:#005DFF;
+  text-shadow:-1px -1px 0 #fff,1px -1px 0 #fff,-1px 1px 0 #fff,1px 1px 0 #fff;
+}
+html:not([data-theme="light"]) #tab-life .mast h2{
+  -webkit-text-stroke:1px #fff;
+}
+/* keep the page inside the screen */
+*,*::before,*::after{box-sizing:border-box}
+html,body{max-width:100%;overflow-x:hidden}
+img,table,pre{max-width:100%}
 </style>
 </head>
 <body>
