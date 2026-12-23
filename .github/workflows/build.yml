@@ -1,0 +1,273 @@
+name: Build Chaos Psychic Toolbox APK
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      APP_ID: com.aunt13psychot1c.chaospsychictoolbox
+      APP_LABEL: Chaos Psychic Toolbox
+      APK_NAME: Chaos-Psychic-Toolbox
+      RELEASE_TAG: ${{ github.event.release.tag_name }}
+
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: ver
+        run: |
+          if [ -n "$RELEASE_TAG" ]; then V="$RELEASE_TAG"; else V="0.0.${GITHUB_RUN_NUMBER}"; fi
+          V="${V#v}"
+          echo "name=$V" >> "$GITHUB_OUTPUT"
+          echo "Version: $V"
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Set up Gradle 8.7
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Make the Android project
+        run: |
+          set -e
+          PKG_DIR="android/app/src/main/java/com/aunt13psychot1c/chaospsychictoolbox"
+          mkdir -p android/app/src/main/assets "$PKG_DIR"
+
+          # copy every file and folder the page needs (not the repo plumbing)
+          for f in *; do
+            case "$f" in
+              android|README.md|LICENSE) ;;
+              *) cp -r "$f" android/app/src/main/assets/ ;;
+            esac
+          done
+          ls -la android/app/src/main/assets
+
+          cat > android/settings.gradle.kts <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "ChaosPsychicToolbox"
+          include(":app")
+          EOF
+
+          cat > android/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF
+
+          cat > android/gradle.properties <<'EOF'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2g
+          kotlin.code.style=official
+          EOF
+
+          cat > android/app/build.gradle.kts <<'EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.aunt13psychot1c.chaospsychictoolbox"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.aunt13psychot1c.chaospsychictoolbox"
+                  minSdk = 24
+                  targetSdk = 34
+                  versionCode = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
+                  versionName = System.getenv("APP_VERSION") ?: "1.0.0"
+              }
+              buildTypes {
+                  release {
+                      isMinifyEnabled = false
+                      // no keeper key yet, so release is signed with the debug key for now
+                      signingConfig = signingConfigs.getByName("debug")
+                  }
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+              lint { checkReleaseBuilds = false }
+          }
+          dependencies {
+              implementation("androidx.webkit:webkit:1.11.0")
+          }
+          EOF
+
+          cat > android/app/src/main/AndroidManifest.xml <<'EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET" />
+              <application
+                  android:label="Chaos Psychic Toolbox"
+                  android:icon="@mipmap/ic_launcher"
+                  android:roundIcon="@mipmap/ic_launcher"
+                  android:theme="@android:style/Theme.Material.NoActionBar">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          EOF
+
+          cat > "$PKG_DIR/MainActivity.kt" <<'EOF'
+          package com.aunt13psychot1c.chaospsychictoolbox
+
+          import android.app.Activity
+          import android.content.ContentValues
+          import android.content.Intent
+          import android.os.Build
+          import android.os.Bundle
+          import android.os.Environment
+          import android.provider.MediaStore
+          import android.util.Base64
+          import android.webkit.JavascriptInterface
+          import android.webkit.WebResourceRequest
+          import android.webkit.WebResourceResponse
+          import android.webkit.WebView
+          import android.webkit.WebViewClient
+          import android.widget.Toast
+          import androidx.webkit.WebViewAssetLoader
+
+          class MainActivity : Activity() {
+              private lateinit var web: WebView
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val loader = WebViewAssetLoader.Builder()
+                      .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
+                      .build()
+
+                  web = WebView(this)
+                  web.settings.javaScriptEnabled = true
+                  web.settings.domStorageEnabled = true
+                  web.addJavascriptInterface(Bridge(), "ChaosBridge")
+                  web.webViewClient = object : WebViewClient() {
+                      override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                          loader.shouldInterceptRequest(request.url)
+
+                      // mailto: and outside links open in the phone's own apps
+                      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                          if (request.url.host == "appassets.androidplatform.net") return false
+                          try { startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (e: Exception) { }
+                          return true
+                      }
+                  }
+                  setContentView(web)
+                  if (savedInstanceState != null) web.restoreState(savedInstanceState)
+                  else web.loadUrl("https://appassets.androidplatform.net/assets/index.html")
+              }
+
+              override fun onSaveInstanceState(outState: Bundle) {
+                  super.onSaveInstanceState(outState)
+                  web.saveState(outState)
+              }
+
+              override fun onBackPressed() {
+                  if (web.canGoBack()) web.goBack() else super.onBackPressed()
+              }
+
+              // lets H.E.R. share messages and save keepsakes inside the app
+              inner class Bridge {
+                  @JavascriptInterface
+                  fun share(text: String) {
+                      runOnUiThread {
+                          val send = Intent(Intent.ACTION_SEND).apply {
+                              type = "text/plain"
+                              putExtra(Intent.EXTRA_TEXT, text)
+                          }
+                          startActivity(Intent.createChooser(send, "Share"))
+                      }
+                  }
+
+                  @JavascriptInterface
+                  fun saveImage(dataUrl: String, fileName: String) {
+                      runOnUiThread {
+                          try {
+                              val bytes = Base64.decode(dataUrl.substringAfter(","), Base64.DEFAULT)
+                              if (Build.VERSION.SDK_INT >= 29) {
+                                  val values = ContentValues().apply {
+                                      put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+                                      put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+                                      put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Chaos Psychic Toolbox")
+                                  }
+                                  val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                  if (uri != null) contentResolver.openOutputStream(uri)?.use { it.write(bytes) }
+                              } else {
+                                  val dir = getExternalFilesDir(Environment.DIRECTORY_PICTURES)
+                                  java.io.File(dir, fileName).writeBytes(bytes)
+                              }
+                              Toast.makeText(this@MainActivity, "Keepsake saved to Pictures", Toast.LENGTH_SHORT).show()
+                          } catch (e: Exception) {
+                              Toast.makeText(this@MainActivity, "Couldn't save the keepsake", Toast.LENGTH_SHORT).show()
+                          }
+                      }
+                  }
+              }
+          }
+          EOF
+
+      - name: Make the app icons
+        run: |
+          set -e
+          command -v convert >/dev/null || (sudo apt-get update && sudo apt-get install -y imagemagick)
+          if [ ! -f icon.png ]; then
+            echo "No icon.png yet, making a stand-in"
+            convert -size 512x512 xc:'#000000' -fill '#0054FF' -draw "circle 256,256 256,70" -fill '#FF40C6' -draw "circle 256,256 256,160" icon.png
+          fi
+          RES=android/app/src/main/res
+          for pair in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            d="${pair%%:*}"; s="${pair##*:}"
+            mkdir -p "$RES/mipmap-$d"
+            convert icon.png -resize "${s}x${s}" -background none -gravity center -extent "${s}x${s}" "$RES/mipmap-$d/ic_launcher.png"
+          done
+
+      - name: Build the APK
+        env:
+          APP_VERSION: ${{ steps.ver.outputs.name }}
+        run: |
+          gradle -p android assembleRelease --no-daemon
+          mkdir -p out
+          cp android/app/build/outputs/apk/release/app-release.apk "out/${APK_NAME}-${APP_VERSION}.apk"
+          ls -la out
+
+      - name: Save the APK on this run
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}-${{ steps.ver.outputs.name }}
+          path: out/*.apk
+
+      - name: Attach the APK to the release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: out/*.apk
